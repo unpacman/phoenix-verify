@@ -1,0 +1,49 @@
+name: Tests
+# Tests the tool itself on Windows, macOS and Linux: offline fixtures for everything, plus real
+# signed/unsigned/tampered executables for each OS's signature checker. Nothing here touches Sunbird or Discord.
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:                       # a newer push replaces an older run of the same branch
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt ruff==0.16.9
+      - name: Tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full osslsigncode
+      - name: Tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sevenzip osslsigncode
+      - name: Tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: if (-not (Test-Path 'C:\Program Files\7-Zip\7z.exe')) { choco install 7zip -y --no-progress }
+      - run: ruff check .
+      - name: Health check (tools only; network sources may be unreachable here)
+        run: python phoenix_verify.py --doctor --out "${{ runner.temp }}/doctor"
+      - name: Make real test executables (signed, unsigned, tampered)
+        run: python tests/make_pe_fixtures.py "${{ runner.temp }}/pe"
+      - name: Tests
+        env:
+          PHOENIX_PE_FIXTURES: ${{ runner.temp }}/pe
+        run: python -m unittest discover -s tests -v
+      - name: Fresh-install smoke test (copy only what a user downloads, run from elsewhere)
+        shell: bash
+        run: |
+          d="${{ runner.temp }}/fresh"; mkdir -p "$d"
+          cp phoenix_verify.py requirements.txt "$d"/
+          cd "$d" && python phoenix_verify.py --version && python phoenix_verify.py --help > /dev/null
