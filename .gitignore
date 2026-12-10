@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.ruff_cache/
+phoenix-verify-out/
+out/
+*.distro
+*.part
+.env
