@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions about Sunbird itself
+    url: https://github.com/sunbird-tools/sunbird
+    about: Ask the Sunbird project
