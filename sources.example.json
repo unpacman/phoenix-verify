@@ -1,0 +1,39 @@
+{
+  "_comment": "Copy to sources.json and pass --sources sources.json (or set PHOENIX_VERIFY_SOURCES). Only needed if Sunbird moves its files and phoenix-verify cannot find them itself; every key is optional.",
+  "github": "https://github.com",
+  "github_api": "https://api.github.com",
+  "raw": "https://raw.githubusercontent.com",
+  "sunbird_repo": "sunbird-tools/sunbird",
+  "site_repo": "sunbird-tools/site",
+  "branch": "main",
+  "manifest_path": "web/discord.json",
+  "install_script_path": "scripts/install-discord.sh",
+  "site_list_path": "src/lib/discord.ts",
+  "site_page_path": "src/components/Desktop.astro",
+  "history_depth": 6,
+  "commit_scan_limit": 300,
+  "fallback": {
+    "install_script_url": "https://assets.sunbird.tools/plugins/install-discord.sh",
+    "site": "https://assets.sunbird.tools",
+    "manifest_extra": [
+      "https://update.sunbird.tools/discord.json"
+    ],
+    "discord_api": "https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel={channel}&platform={platform}&arch={arch}",
+    "discord_channels": [
+      "stable",
+      "ptb",
+      "canary",
+      "development"
+    ],
+    "allowed_url": "https://*.dl2.discordapp.net/distro/phoenix/*",
+    "platforms": {
+      "windows": "win",
+      "macos": "osx",
+      "linux": "linux"
+    },
+    "arches": {
+      "x86_64": "x64",
+      "aarch64": "arm64"
+    }
+  }
+}
