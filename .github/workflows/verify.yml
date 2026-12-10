@@ -1,0 +1,148 @@
+name: Verify Discord files
+# How to use: Actions tab -> "Verify Discord files" -> "Run workflow" -> keep the defaults -> green "Run workflow".
+# Each system is checked in its own job. Open the run to watch it, or press "Cancel workflow" to stop it.
+# The report appears on the run's page (scroll down) and can be downloaded under "Artifacts".
+# Step-by-step guide: docs/getting-started.md. What the results mean: docs/understanding-results.md.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "Which system's download to check (all = Windows first, then macOS and Linux)"
+        type: choice
+        options: [all, windows, macos, linux]      # all runs Windows first: #585 is about the mirror's .exe
+        default: all
+      arch:
+        description: "Processor type: both, x86_64 (most PCs, Intel Macs) or aarch64 (ARM: Apple silicon Macs, Snapdragon PCs)"
+        type: choice
+        options: [both, x86_64, aarch64]
+        default: both
+      channel:
+        description: "Sunbird release channel (keep stable unless you use Sunbird's prerelease)"
+        type: choice
+        options: [stable, prerelease]
+        default: stable
+      builds:
+        description: "Advanced. Discord builds to check: pin (Sunbird's current choice), previous, history (older ones), discord (Discord's newest)"
+        default: pin,previous
+      versions:
+        description: "Optional. Extra Discord versions to check, separated by commas (e.g. 0.1.0.2498)"
+        default: ""
+      file_url:
+        description: "Optional. Check your own file instead: paste a direct https download link. Its system is detected from the file"
+        default: ""
+      installer:
+        description: "Check the Windows installer that sunbird.tools links (on macOS and Linux: its install command)"
+        type: boolean
+        default: true
+      installer_history:
+        description: "Also check older installers that sunbird.tools linked in the past (slower)"
+        type: boolean
+        default: false
+      download:
+        description: "Download and compare the real files (untick for a quick check of the published fingerprints only)"
+        type: boolean
+        default: true
+      signer_thumbprint:
+        description: "Advanced, optional. Fail unless the installer is signed by the certificate with this thumbprint"
+  schedule:
+    - cron: "0 6 * * 1"
+permissions:
+  contents: read
+concurrency:                       # never two verification runs at once; a new one waits for the old one
+  group: verify
+  cancel-in-progress: false
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.m.outputs.include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.file_url != ''
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: inputs.file_url != ''
+        with:
+          python-version: "3.12"
+      - name: Find out which system your file is for
+        if: inputs.file_url != ''
+        env:
+          FILE_URL: ${{ inputs.file_url }}
+        run: |
+          python -m pip install -r requirements.txt
+          python phoenix_verify.py --identify "$FILE_URL" --out id | tee identity.json
+      - id: m
+        env:
+          OS: ${{ inputs.os || 'all' }}
+          ARCH: ${{ inputs.arch || 'both' }}
+          FILE_URL: ${{ inputs.file_url }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          runners = {"windows": "windows-latest", "macos": "macos-latest", "linux": "ubuntu-latest"}
+          oses = list(runners) if os.environ["OS"] == "all" else [os.environ["OS"]]   # Windows first: #585 is about its .exe
+          arches = ["x86_64", "aarch64"] if os.environ["ARCH"] == "both" else [os.environ["ARCH"]]
+          if os.environ.get("FILE_URL"):      # your file: one job, on the OS the file is for
+              ident = json.load(open("identity.json"))
+              oses = [ident.get("os")] if ident.get("os") in runners else oses[:1]
+              arches = [ident.get("arch")] if ident.get("arch") in ("x86_64", "aarch64") else arches[:1]
+          print("include=" + json.dumps([{"os": o, "arch": a, "runner": runners[o]} for o in oses for a in arches]))
+          PY
+  verify:
+    needs: matrix
+    name: Check ${{ matrix.os }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.include) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the checking tools
+        shell: bash
+        run: |
+          python -m pip install -r requirements.txt
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y p7zip-full osslsigncode; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install sevenzip osslsigncode; fi
+      - name: Health check (are the tools and sources reachable?)
+        run: python phoenix_verify.py --doctor --out out
+      - name: Check the files
+        shell: bash
+        # Inputs reach the script only through env vars (no shell injection).
+        env:
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+          CHANNEL: ${{ inputs.channel || 'stable' }}
+          BUILDS: ${{ inputs.builds || 'pin,previous' }}
+          VERSIONS: ${{ inputs.versions }}
+          HISTORY: ${{ inputs.installer_history && 'yes' || 'no' }}
+          FILE_URL: ${{ inputs.file_url }}
+          GITHUB_TOKEN: ${{ github.token }}   # read-only; sent only to api.github.com, for its higher rate limit
+          INSTALLER: ${{ inputs.installer == false && 'no' || 'yes' }}
+          DOWNLOAD: ${{ inputs.download == false && 'no' || 'yes' }}
+          THUMBPRINT: ${{ inputs.signer_thumbprint || vars.PHOENIX_SIGNER_THUMBPRINT }}
+        run: |
+          args=(--os "$OS" --arch "$ARCH" --channel "$CHANNEL" --builds "$BUILDS" --out out)
+          [ "$INSTALLER" = no ] && args+=(--no-installer)
+          [ "$DOWNLOAD" = no ] && args+=(--no-download)
+          [ -n "$VERSIONS" ] && args+=(--versions "$VERSIONS")
+          [ -n "$FILE_URL" ] && args+=(--file "$FILE_URL")
+          [ "$HISTORY" = yes ] && [ -z "$FILE_URL" ] && args+=(--installer-history)
+          [ -n "$THUMBPRINT" ] && args+=(--signer-thumbprint "$THUMBPRINT")
+          python phoenix_verify.py "${args[@]}"
+      - name: Show the report on the run page
+        if: always()
+        shell: bash
+        run: '[ -f out/report.md ] && cat out/report.md >> "$GITHUB_STEP_SUMMARY" || true'
+      - name: Save the report for download
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: report-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            out/report.*
+            out/plan.json
+            out/run.log.jsonl
